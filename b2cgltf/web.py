@@ -35,6 +35,7 @@ from .document import Document
 WEB_VERSION = 1
 POSING = "b2ctrain cage.cu pose_bound v1"
 FACE_LIMIT = 0xFFFF            # bind_face.webp holds a uint16 face index; 0xFFFF = unbound
+WIDE_VERSION, WIDE_LIMIT = 2, 0xFFFFFF   # a cage with more faces (a rigged face's): uint24, the third byte in bind_off_u's alpha
 DEFAULT_STEP_MM = 0.05         # residual step: the posed splats stay within ~1 mm of the glTF clip's on b24be4
 
 
@@ -188,25 +189,26 @@ def _binding(doc: Document, node: int, meta: dict, files: dict[str, bytes], rig_
     if b.alt is not None or any(k.startswith("alt") for k in s["primitive"]["extensions"][R.BIND]):
         notes.append("the dual binding (alt*) is not carried: b2cviewer does not use it")
     nf = len(R.cage(doc).faces)
-    if nf >= FACE_LIMIT:
-        raise ValueError(f"{src}: the cage has {nf} faces; bind_face.webp holds at most {FACE_LIMIT - 1}")
+    wide = nf >= FACE_LIMIT
+    if nf >= WIDE_LIMIT:
+        raise ValueError(f"{src}: the cage has {nf} faces; the web binding holds at most {WIDE_LIMIT - 1}")
     _, W, H = _texels(files[meta["means"]["files"][0]], n)
     order = _sog_order(meta, files, s["pos"].astype(np.float64))
     face = b.face[order]
     bary = np.asarray(b.barycentric, np.float64)[order]
     off = np.asarray(b.offset, np.float64)[order]
-    f16 = np.where(face < 0, FACE_LIMIT, face).astype(np.uint32)
+    fi = np.where(face < 0, WIDE_LIMIT if wide else FACE_LIMIT, face).astype(np.uint32)
     b8 = np.round(np.clip(bary, 0, 1) * 255).astype(np.uint32)
     olo, ohi = off.min(0), off.max(0)
     o16 = np.round((off - olo) / np.maximum(ohi - olo, 1e-12) * 65535).astype(np.uint32)
     ones = np.full(n, 255, np.uint32)
     tex = {
-        "bind_face.webp": _webp(np.stack([f16 & 255, f16 >> 8, b8[:, 0], b8[:, 1]], 1), W, H),
+        "bind_face.webp": _webp(np.stack([fi & 255, (fi >> 8) & 255, b8[:, 0], b8[:, 1]], 1), W, H),
         "bind_off_l.webp": _webp(np.stack([o16[:, 0] & 255, o16[:, 1] & 255, o16[:, 2] & 255, ones], 1), W, H),
-        "bind_off_u.webp": _webp(np.stack([o16[:, 0] >> 8, o16[:, 1] >> 8, o16[:, 2] >> 8, ones], 1), W, H),
+        "bind_off_u.webp": _webp(np.stack([o16[:, 0] >> 8, o16[:, 1] >> 8, o16[:, 2] >> 8, fi >> 16 if wide else ones], 1), W, H),
     }
     block = {
-        "version": WEB_VERSION,
+        "version": WIDE_VERSION if wide else WEB_VERSION,
         "rig": rig_path,
         "binding": {"posing": POSING,
                     "face": {"file": "bind_face.webp"},
@@ -355,7 +357,9 @@ def read_subject(path: str | Path) -> dict:
     bl, _, _ = _texels(files[B["binding"]["offset"]["files"][0]], n)
     bu, _, _ = _texels(files[B["binding"]["offset"]["files"][1]], n)
     face = (bf[:, 0] | (bf[:, 1] << 8)).astype(np.int64)
-    face[face == FACE_LIMIT] = -1
+    if B["version"] == WIDE_VERSION:
+        face |= bu[:, 3].astype(np.int64) << 16
+    face[face == (WIDE_LIMIT if B["version"] == WIDE_VERSION else FACE_LIMIT)] = -1
     olo, ohi = np.array(B["binding"]["offset"]["mins"]), np.array(B["binding"]["offset"]["maxs"])
     js, bin_ = _glb_loads(files[B["rig"]])
     return {"meta": meta, "pos": np.sign(t) * np.expm1(np.abs(t)), "face": face, "barycentric": bf[:, 2:4] / 255.0,

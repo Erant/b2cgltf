@@ -184,3 +184,22 @@ def test_one_file_per_level_in_any_file_order():
     assert web._one_file_per_level(lm, [30, 20, 10])
     lm["tree"]["lods"]["1"]["file"] = 1   # level 1's range in level 2's file
     assert not web._one_file_per_level(lm, [30, 20, 10])
+
+
+@pytest.mark.skipif(not _have_subject_tools(), reason="needs Pillow, SciPy and splat-transform (SPLAT_TRANSFORM)")
+def test_a_cage_past_16_bits_gets_the_wide_binding(tmp_path):
+    path = tmp_path / "scene.glb"
+    _, info = synthetic(path, W=W_TEST)
+    doc = Document.load(path)
+    w = doc.writer("b2crig", tool="test")
+    F, n = np.asarray(info["F"]), len(info["fi"])
+    copies = 0x10000 // len(F) + 2                     # the same faces over and over, past uint16
+    face = np.asarray(info["fi"]) + len(F) * np.random.default_rng(2).integers(0, copies, n)
+    face[0], face[1], face[2] = -1, len(F) * copies - 1, 0xFFFF   # 0xFFFF is an ordinary face here
+    R.enhance(doc, w, [R.Layer("body", [], np.tile(F, (copies, 1)))], R.Binding(face, info["b"][:, 1:], np.zeros((n, 3))),
+              render={"maxGrowth": 1.15, "minConf": 0.5})
+    w.save(path)
+    web.subject(path, tmp_path / "scene.sog")
+    got, doc = web.read_subject(tmp_path / "scene.sog"), Document.load(path)
+    assert got["meta"]["b2c"]["version"] == web.WIDE_VERSION
+    _matches(got, doc, doc.extension(R.RIG)["splatNode"])

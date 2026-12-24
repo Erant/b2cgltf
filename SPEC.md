@@ -282,9 +282,14 @@ scene 1 "b2crig"                (b2crig sets the document's default scene to it)
 - **`_B2CRIG_BODY_INDEX`** (on offset layers) is the body vertex each layer vertex copies.
 - **Document extension `B2CRIG_rig`:**
   - `version`;
-  - `layers[]`: `{name, classes: [Sapiens2 ids], primitive, vertexOffset, vertexCount, faceOffset, faceCount}`;
+  - `layers[]`: `{name, classes: [splat labels], primitive, vertexOffset, vertexCount, faceOffset, faceCount}`;
   - `render`: `{maxGrowth, fadeStart, fadeEnd, fillStart, fillEnd, minConf}`, b2ctrain's render settings;
   - `bodyLayer`, `cageNode`, `splatNode`.
+- **A rigged face** (optional, b2crig docs/face-rig.md) replaces the face layer by `face`, `lip_lower`, `lip_upper`, `eye_r`,
+  `eye_l`, `head`, `mouth_lower`, `mouth_upper` and `socket`. `face` and the lips copy body vertices; the others have the
+  head joint at weight 1. A clip's residual holds jaw, lips, lids and gaze, so a player needs nothing for it. The labels
+  are Sapiens2's class ids, except that on a subject with these layers b2crig redefines 0 and 24..31: read a label by the
+  layer that lists it.
 
 ### 5.3 The rigged splat: mesh `b2crig_splat`
 
@@ -351,7 +356,8 @@ may refine this section; a change bumps `B2CRIG_clip`'s version.
 - **Animation extension `B2CRIG_open_gate`** (optional): `{version, accessor, frames, vertices, rangeDeg: 180}`.
   The per-frame, per-cage-vertex gate angle, as normalised UNSIGNED_SHORT × `rangeDeg`.
 - **Animation extension `B2CRIG_motion`** (optional): the clip's MHR inputs, e.g. `body_params` [T,130],
-  `expr` [T,72], `root_R` [T,3,3], `root_t` [T,3], `root_c` [3], `global_trans` [T,3]. Each is stored as
+  `expr` [T,72], `gaze` [T,2] (yaw, pitch in degrees; a rigged face), `root_R` [T,3,3], `root_t` [T,3],
+  `root_c` [3], `global_trans` [T,3]. Each is stored as
   `{"accessor": <float SCALAR, flat>, "shape": [...]}`, so a reader that has MHR can re-pose exactly.
 - **Checks.** A player refuses a clip if:
   - its `subject.id` differs from the subject file's `b2c_id`;
@@ -438,13 +444,17 @@ subject and clip are ZIP archives (entries stored or deflated, no ZIP64); the st
 
 A PlayCanvas SOG v2 archive of the current splat (7.1), as splat-transform writes it, in the b2crunner frame, plus:
 
-- **`meta.json` key `b2c`**: `{version: 1, rig: "rig.glb", binding: {posing, face: {file}, offset: {mins, maxs,
+- **`meta.json` key `b2c`**: `{version: 1 or 2, rig: "rig.glb", binding: {posing, face: {file}, offset: {mins, maxs,
   files: [low, high]}}}`. SOG readers ignore keys and files they do not know, so a SOG viewer shows the rest-pose
   splat.
 - **The binding** (5.3), per splat in the SOG's splat order, as lossless WebP textures in the SOG's layout:
   - `bind_face.webp`: R, G = the face index as uint16 (`0xFFFF` = unbound), B, A = barycentric b1, b2 × 255;
   - `bind_off_l.webp`, `bind_off_u.webp`: the offset's low and high bytes, 16 bits per axis, linear between
     `mins` and `maxs`.
+
+  A cage of 65,535 faces or more (a rigged face's) makes `version` 2: the face index is uint24 (`0xFFFFFF` = unbound),
+  its third byte the alpha of `bind_off_u.webp` (255 and without meaning in version 1). Smaller cages stay version 1, so
+  a reader of version 1 refuses only the files it would misread.
 
   The dual binding is not carried.
 - **`rig.glb`**: the subject file stripped to its skeleton (with `W`), the skin and the cage, with `B2CRIG_rig`
