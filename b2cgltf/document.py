@@ -36,7 +36,7 @@ OWNERS = {
 # Extension versions this package reads and writes (R6). A reader refuses others.
 VERSIONS = {"B2C_mhr": 1, "B2C_orbit": 1, "B2CRIG_rig": 1, "B2CRIG_splat_cage": 1, "B2CRIG_cage_app": 1,
             "B2CRIG_clip": 1, "B2CRIG_cage_residual": 1, "B2CRIG_open_gate": 1, "B2CRIG_motion": 1, "B2C_lod": 1,
-            "B2CRIG_lod": 1}
+            "B2CRIG_lod": 1, "B2CRIG_face": 1, "B2CRIG_hair": 1}
 ARRAYS = ("accessors", "animations", "bufferViews", "cameras", "images", "materials", "meshes", "nodes", "samplers",
           "scenes", "skins", "textures")
 

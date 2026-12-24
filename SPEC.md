@@ -1,7 +1,8 @@
 # b2c glTF: the subject file format shared by b2crunner and b2crig
 
-Version 1.1 (2026-10-30; 1.0 2026-09-29). Agreed between b2crunner and b2crig. 1.1 adds splat LOD levels
-(4.7). Files without levels are unchanged. Supersedes b2crunner's
+Version 1.2 (2026-12-24; 1.1 2026-10-30; 1.0 2026-09-29). Agreed between b2crunner and b2crig. 1.1 adds splat LOD
+levels (4.7), 1.2 the face rig and the hair shell (5.4, 5.5), so a subject file is all that animating it takes. Both
+only add: files without them are unchanged, and a reader that does not know them ignores them. Supersedes b2crunner's
 `docs/ply-header-records.md` (PLY header records) and `docs/tools.md` (`mhr.npz`) as the hand-off contract.
 
 A subject is **one glTF 2.0 binary file** (`.glb`). b2crunner creates it with the splat, the body and the capture
@@ -287,7 +288,8 @@ scene 1 "b2crig"                (b2crig sets the document's default scene to it)
   - `bodyLayer`, `cageNode`, `splatNode`.
 - **A rigged face** (optional, b2crig docs/face-rig.md) replaces the face layer by `face`, `lip_lower`, `lip_upper`, `eye_r`,
   `eye_l`, `head`, `mouth_lower`, `mouth_upper` and `socket`. `face` and the lips copy body vertices; the others have the
-  head joint at weight 1. A clip's residual holds jaw, lips, lids and gaze, so a player needs nothing for it. The labels
+  head joint at weight 1. A clip's residual holds jaw, lips, lids and gaze, so a player needs nothing for it; making a
+  new clip, or posing the face by hand, takes `B2CRIG_face` (5.4). The labels
   are Sapiens2's class ids, except that on a subject with these layers b2crig redefines 0 and 24..31: read a label by the
   layer that lists it.
 
@@ -324,6 +326,44 @@ scene 1 "b2crig"                (b2crig sets the document's default scene to it)
 - **Optional document extension `B2CRIG_cage_app`.** The pose-dependent appearance MLP (b2ctrain's `.app`):
   `{version, params, latents, latentSize, ...scalars}`. `params` and `latents` are flat float accessors; `latents`
   holds `latentSize` values per cage vertex.
+
+### 5.4 The face rig: document extension `B2CRIG_face`
+
+On a subject with a rigged face (5.2). Together with the cage and the MHR model (7.3) it is all that posing the face
+takes. It holds only what the cage does not: the positions, faces and body vertices of the face's layers are read from
+`b2crig_cage`. `b2cgltf/b2crig/face.py` reads and writes it. A player of clips ignores it.
+
+| key | content |
+|---|---|
+| `version` | 1 |
+| `offset` | VEC3 per body vertex, metres: from the MHR body as `b2c_body` has it to the splat's face. 0 away from the face |
+| `landmarks` | `{splat, body}`: MediaPipe's 478 face landmarks (468 on the face, then the irises), VEC3 each, on the splat and on the MHR body before `offset` |
+| `seam` | VEC3: the line between the closed lips, sorted by x. Its ends are the mouth's corners, its middle element the mouth's centre |
+| `upper`, `region`, `chin` | uint32 SCALAR, indices of body vertices: above the seam; around the mouth and facing forward; rigid with the jaw |
+| `eyes` | `{r, l}`, each `{centre: [x, y, z], radius}`: the ball that layer `eye_r` / `eye_l` is the front of. `r` is the subject's right |
+| `jaw` | `{mouth_lower, mouth_upper, socket}`: float SCALAR per vertex of that cage layer, 1 = moves with the jaw, 0 = with the head |
+| `blink` | the amplitude of MHR's two lid expressions that shuts this subject's eyes |
+
+- **Frame.** The b2crunner frame at the bind pose, like the cage (section 2).
+- **How the parts move**, beyond the head joint: `face` and the lips follow their body vertex (`_B2CRIG_BODY_INDEX`), with
+  `offset` turned by its skinning; an eye turns about its `centre` by the gaze; the mouth layers go between the head and
+  the rigid motion of `chin` by `jaw`; the socket's rim follows the lips' vertices next to `seam`. b2crig's
+  `face/rig.py` (`pose`) is the reference.
+- **Presence.** A face rigged before version 1.2 has the layers without this section: its clips play, but its face cannot
+  be animated anew. b2crig can add the section later from its work directory (`tools/export_gltf.py face`). The cage,
+  the rig hash (6) and `b2c_id` stay as they are, so existing clips still fit.
+
+### 5.5 The hair shell: document extension `B2CRIG_hair`
+
+On a subject whose hair layer is a shell of its own, rigid with the head joint in the cage, that b2crig lets swing when
+it makes a clip. A clip's residual holds the swing, so a player ignores this too.
+
+- `version`: 1;
+- `layer`: the name of the shell's cage layer;
+- `theta`: float SCALAR per vertex of that layer, degrees from the crown;
+- `radius`: float SCALAR per vertex, metres from the skull's centre;
+- `params`: the simulation's settings under b2crig's own names (`rig/hair.py`, `HairParams`), all of them, so that a later
+  change of b2crig's defaults does not change this subject.
 
 ## 6. Clip files
 
@@ -414,6 +454,8 @@ The sha256 must match. Readers that only need the bind-pose mesh, skeleton and w
   `MESH_PRIMITIVE_INVALID_ATTRIBUTE` on `KHR_gaussian_splatting:*` attributes, because validator 2.0.0-dev.3.10
   predates the extension. The allow-list is pinned to the validator version and removed once a release knows the
   extension. `UNSUPPORTED_EXTENSION` and `UNUSED_OBJECT` (R2a) are info level.
+- **Face rig** (5.4): the writer refuses a cage without the face's layers, arrays that do not match the body's or the
+  layer's vertex count, and vertex indices outside the body.
 - **LOD chains** (4.7, `lod.check`): every `MSFT_lod` id is a splat node in no scene, without a transform, and
   without a skin if it is b2crunner's; the level record's nodes match `MSFT_lod.ids` in order and its counts match;
   splat counts and `maxScreenHeightPx` strictly decrease; each level has its base's SH degree, `kernel`,
@@ -428,6 +470,7 @@ The sha256 must match. Readers that only need the bind-pose mesh, skeleton and w
 |---|---|
 | splat, 440k Gaussians at SH degree 3 | ~105 MB, the same as the PLY |
 | rig (b24be4: cage + binding + preview skin) | ~10 MB |
+| face rig and hair shell (5.4, 5.5) | ~0.3 MB |
 | clip file: joint channels | ~1 MB per 360 frames |
 | clip file: residual (22.5k cage vertices) | ~49 MB per 360 frames |
 | LOD levels at SH degree 3: 100k + 50k | ~27 + ~15 MB (+45 % on a 370k subject) |
@@ -459,7 +502,7 @@ A PlayCanvas SOG v2 archive of the current splat (7.1), as splat-transform write
   The dual binding is not carried.
 - **`rig.glb`**: the subject file stripped to its skeleton (with `W`), the skin and the cage, with `B2CRIG_rig`
   (`splatNode` null) and the subject's `asset`. Cage and skeleton bytes are copied unchanged, so the rig hash (6)
-  is the subject's.
+  is the subject's. `B2CRIG_face` and `B2CRIG_hair` (5.4, 5.5) are left out: a player does not need them.
 
 On b24be4 the quantisation moves rest-pose splats by under 0.2 mm.
 
